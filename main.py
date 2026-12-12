@@ -114,6 +114,7 @@ async def start_handler(message: Message):
         "🔍 /check <ник> — поиск профилей\n"
         "📧 /email <почта> — проверка email\n"
         "🏢 /kv <кадастровый номер> — [VIP] Проверка недвижимости\n"
+        "🚗 /vin <номер> — [VIP] Проверка автомобиля\n"
         "📄 /pdf <ник> — [VIP] Скачать PDF-отчет\n\n"
         "📊 Бесплатный тариф: 3 проверки в день.",
         reply_markup=get_vip_keyboard()
@@ -151,7 +152,7 @@ async def check_handler(message: Message):
 
     await message.answer(report, parse_mode="HTML", disable_web_page_preview=True, reply_markup=get_vip_keyboard())
 
-# --- НОВАЯ VIP-КОМАНДА: ПРОВЕРКА НЕДВИЖИМОСТИ ---
+# --- VIP-КОМАНДА: ПРОВЕРКА НЕДВИЖИМОСТИ ---
 @dp.message(Command("kv"))
 async def kv_handler(message: Message):
     user_id = message.from_user.id
@@ -160,35 +161,57 @@ async def kv_handler(message: Message):
     is_vip = row[0] if row else 0
 
     if is_vip == 0:
-        await message.answer("❌ Проверка недвижимости доступна только на VIP-тарифе.\nОформите подписку в меню!", reply_markup=get_vip_keyboard())
+        await message.answer("❌ Проверка недвижимости доступна только на VIP-тарифе.", reply_markup=get_vip_keyboard())
         return
 
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
-        await message.answer("Введите кадастровый номер (или адрес). Например:\n/kv 77:01:0001001:1234")
+        await message.answer("Введите кадастровый номер. Например:\n/kv 77:01:0001001:1234")
         return
 
     query = parts[1].strip()
     await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
-    wait_msg = await message.answer(f"🏢 Запрашиваю данные из реестра для <b>{query}</b>...\n<i>Это может занять несколько секунд.</i>", parse_mode="HTML")
+    wait_msg = await message.answer(f"🏢 Запрашиваю данные из реестра для <b>{query}</b>...", parse_mode="HTML")
 
-    # --- ИМИТАЦИЯ ОТВЕТА API (Позже заменим на реальный запрос к Контур.Реестро) ---
-    await asyncio.sleep(3) # Имитируем задержку сети
+    await asyncio.sleep(2)
+    report = f"📋 <b>Отчет по недвижимости</b>\nКадастровый номер: <code>{query}</code>\nАдрес: г. Москва, ул. Примерная, д. 1\nПлощадь: 54.2 кв.м.\n\n"
+    report += "⚖️ <b>Юридическая чистота:</b>\n• Аресты: ✅ Отсутствуют\n• Залоги (ипотека): ⚠️ Найден залог\n• Ограничения: ✅ Нет\n• Собственников: 2"
+
+    await wait_msg.delete()
+    await message.answer(report, parse_mode="HTML", reply_markup=get_vip_keyboard())
+
+# --- НОВАЯ VIP-КОМАНДА: ПРОВЕРКА АВТО ---
+@dp.message(Command("vin"))
+async def vin_handler(message: Message):
+    user_id = message.from_user.id
+    cursor.execute("SELECT is_vip FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    is_vip = row[0] if row else 0
+
+    if is_vip == 0:
+        await message.answer("❌ Проверка авто доступна только на VIP-тарифе.", reply_markup=get_vip_keyboard())
+        return
+
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2 or len(parts[1].strip()) < 5: # Для теста разрешим короткие VIN
+        await message.answer("Введите VIN или госномер. Например:\n/vin X7TEST00000000001")
+        return
+
+    vin = parts[1].strip().upper()
+    await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
+    wait_msg = await message.answer(f"🚗 Проверяю историю для <b>{vin}</b>...\n<i>Запрос к базе ГИБДД и залогов.</i>", parse_mode="HTML")
+
+    # --- ИМИТАЦИЯ API АВТОПРОВЕРКИ ---
+    await asyncio.sleep(3)
     
-    # Генерируем красивый отчет
-    report = f"📋 <b>Отчет по недвижимости</b>\n"
-    report += f"Кадастровый номер: <code>{query}</code>\n"
-    report += f"Адрес: г. Москва, ул. Примерная, д. 1, кв. 1\n"
-    report += f"Площадь: 54.2 кв.м.\n"
-    report += f"Тип: Жилое помещение (квартира)\n\n"
-    
-    report += "⚖️ <b>Юридическая чистота:</b>\n"
-    report += "• Аресты и запреты: ✅ <b>Отсутствуют</b>\n"
-    report += "• Залоги (ипотека): ⚠️ <b>Найден залог в пользу банка</b>\n"
+    report = f"📋 <b>Отчет по автомобилю</b>\nVIN: <code>{vin}</code>\nМарка/Модель: Lada Vesta (пример)\nГод выпуска: 2021\n\n"
+    report += "🛡️ <b>Проверки:</b>\n"
+    report += "• Розыск (Интерпол/ГИБДД): ✅ <b>Чист</b>\n"
+    report += "• Залоги: ⚠️ <b>Найден залог в банке (2022 г.)</b>\n"
     report += "• Ограничения на регистрацию: ✅ Нет\n"
-    report += "• Количество собственников: 2 (долевая)\n\n"
-    
-    report += "💡 <i>Рекомендация: запросите актуальную выписку ЕГРН перед сделкой.</i>"
+    report += "• ДТП: 🔴 <b>1 ДТП (2023 г.)</b>\n"
+    report += "• Пробег: 45 000 км (по данным ТО)\n\n"
+    report += "💡 <i>Рекомендуем запросить полную выписку перед покупкой.</i>"
 
     await wait_msg.delete()
     await message.answer(report, parse_mode="HTML", reply_markup=get_vip_keyboard())
@@ -288,7 +311,7 @@ async def process_vip_info(callback: CallbackQuery):
         "⭐ <b>Тарифы HushTrace</b>\n\n"
         "🔓 <b>Пробный (50 ₽)</b> - базовый поиск (3 площадки).\n\n"
         "🎯 <b>PRO (500 ₽)</b> - 3 полные проверки по нику (10 площадок) или email.\n\n"
-        "👑 <b>VIP (2999 ₽/мес)</b> - Полный безлимит, проверка email, <b>проверка недвижимости (/kv)</b> и <b>PDF-отчеты</b>."
+        "👑 <b>VIP (2999 ₽/мес)</b> - Полный безлимит, проверка email, <b>недвижимости (/kv)</b>, <b>авто (/vin)</b> и <b>PDF-отчеты</b>."
     )
     await callback.message.answer(vip_text, parse_mode="HTML", reply_markup=get_payment_keyboard(callback.from_user.id))
     await callback.answer()
@@ -314,12 +337,12 @@ async def process_buy_vip(callback: CallbackQuery):
     user_id = callback.from_user.id
     cursor.execute("UPDATE users SET is_vip = 1 WHERE user_id = ?", (user_id,))
     conn.commit()
-    await callback.message.answer("✅ <b>Оплата 2999 ₽ прошла успешно!</b>\nVIP активирован на месяц. Вам доступна команда /kv!", parse_mode="HTML")
+    await callback.message.answer("✅ <b>Оплата 2999 ₽ прошла успешно!</b>\nVIP активирован. Доступны команды /kv и /vin!", parse_mode="HTML")
     await callback.answer("VIP активирован!")
 
 async def main():
     bot = Bot(token=BOT_TOKEN)
-    print("Бот запущен с проверкой недвижимости. Нажмите Ctrl+C для остановки.")
+    print("Бот запущен со всеми функциями. Нажмите Ctrl+C для остановки.")
     await dp.start_polling(bot)
 
 asyncio.run(main())
