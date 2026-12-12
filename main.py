@@ -8,7 +8,10 @@ from fpdf import FPDF
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
-from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, FSInputFile
+from aiogram.types import (
+    Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, 
+    FSInputFile, LabeledPrice, PreCheckoutQuery, ContentType
+)
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -39,9 +42,9 @@ def get_payment_keyboard(user_id):
 
     kb = []
     if used_trial == 0:
-        kb.append([InlineKeyboardButton(text="🔓 Пробный доступ (50 ₽)", callback_data="buy_trial")])
-    kb.append([InlineKeyboardButton(text="🎯 Пакет 3 проверки PRO (500 ₽)", callback_data="buy_pro")])
-    kb.append([InlineKeyboardButton(text="👑 VIP на месяц (2999 ₽)", callback_data="buy_vip")])
+        kb.append([InlineKeyboardButton(text="🔓 Пробный доступ (50 ⭐)", callback_data="pay_trial")])
+    kb.append([InlineKeyboardButton(text="🎯 Пакет 3 проверки PRO (500 ⭐)", callback_data="pay_pro")])
+    kb.append([InlineKeyboardButton(text="👑 VIP на месяц (2999 ⭐)", callback_data="pay_vip")])
     return InlineKeyboardMarkup(inline_keyboard=kb)
 
 # --- Функция проверки лимитов ---
@@ -124,7 +127,6 @@ async def start_handler(message: Message):
 async def check_handler(message: Message):
     user_id = message.from_user.id
     allowed, checks, is_vip, credits = check_limits(user_id)
-    
     if not allowed:
         await message.answer("❌ Лимит на сегодня исчерпан (3/3).\nОформите тариф!", reply_markup=get_vip_keyboard())
         return
@@ -152,7 +154,6 @@ async def check_handler(message: Message):
 
     await message.answer(report, parse_mode="HTML", disable_web_page_preview=True, reply_markup=get_vip_keyboard())
 
-# --- VIP-КОМАНДА: ПРОВЕРКА НЕДВИЖИМОСТИ ---
 @dp.message(Command("kv"))
 async def kv_handler(message: Message):
     user_id = message.from_user.id
@@ -180,7 +181,6 @@ async def kv_handler(message: Message):
     await wait_msg.delete()
     await message.answer(report, parse_mode="HTML", reply_markup=get_vip_keyboard())
 
-# --- НОВАЯ VIP-КОМАНДА: ПРОВЕРКА АВТО ---
 @dp.message(Command("vin"))
 async def vin_handler(message: Message):
     user_id = message.from_user.id
@@ -193,7 +193,7 @@ async def vin_handler(message: Message):
         return
 
     parts = message.text.split(maxsplit=1)
-    if len(parts) < 2 or len(parts[1].strip()) < 5: # Для теста разрешим короткие VIN
+    if len(parts) < 2 or len(parts[1].strip()) < 5:
         await message.answer("Введите VIN или госномер. Например:\n/vin X7TEST00000000001")
         return
 
@@ -201,17 +201,9 @@ async def vin_handler(message: Message):
     await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
     wait_msg = await message.answer(f"🚗 Проверяю историю для <b>{vin}</b>...\n<i>Запрос к базе ГИБДД и залогов.</i>", parse_mode="HTML")
 
-    # --- ИМИТАЦИЯ API АВТОПРОВЕРКИ ---
     await asyncio.sleep(3)
-    
     report = f"📋 <b>Отчет по автомобилю</b>\nVIN: <code>{vin}</code>\nМарка/Модель: Lada Vesta (пример)\nГод выпуска: 2021\n\n"
-    report += "🛡️ <b>Проверки:</b>\n"
-    report += "• Розыск (Интерпол/ГИБДД): ✅ <b>Чист</b>\n"
-    report += "• Залоги: ⚠️ <b>Найден залог в банке (2022 г.)</b>\n"
-    report += "• Ограничения на регистрацию: ✅ Нет\n"
-    report += "• ДТП: 🔴 <b>1 ДТП (2023 г.)</b>\n"
-    report += "• Пробег: 45 000 км (по данным ТО)\n\n"
-    report += "💡 <i>Рекомендуем запросить полную выписку перед покупкой.</i>"
+    report += "🛡️ <b>Проверки:</b>\n• Розыск (Интерпол/ГИБДД): ✅ <b>Чист</b>\n• Залоги: ⚠️ <b>Найден залог в банке (2022 г.)</b>\n• Ограничения: ✅ Нет\n• ДТП: 🔴 <b>1 ДТП (2023 г.)</b>\n• Пробег: 45 000 км\n\n"
 
     await wait_msg.delete()
     await message.answer(report, parse_mode="HTML", reply_markup=get_vip_keyboard())
@@ -305,44 +297,73 @@ async def pdf_handler(message: Message):
     await message.answer_document(FSInputFile(file_path), caption=f"👑 VIP-отчет для {nickname} готов!")
     os.remove(file_path)
 
+# --- ОПЛАТА ЧЕРЕЗ TELEGRAM STARS ---
+@dp.callback_query(F.data.startswith("pay_"))
+async def process_pay(callback: CallbackQuery):
+    action = callback.data
+    
+    if action == "pay_trial":
+        title = "Пробный доступ HushTrace"
+        description = "Ограниченный доступ к базовому поиску."
+        payload = "trial_access"
+        amount = 50
+    elif action == "pay_pro":
+        title = "Пакет PRO (3 проверки)"
+        description = "3 полные проверки по нику (10 площадок) или email."
+        payload = "pro_pack"
+        amount = 500
+    elif action == "pay_vip":
+        title = "VIP на месяц"
+        description = "Безлимитный доступ, проверка авто, недвижимости и PDF."
+        payload = "vip_month"
+        amount = 2999
+
+    await callback.message.answer_invoice(
+        title=title,
+        description=description,
+        payload=payload,
+        provider_token="", 
+        currency="XTR", 
+        prices=[LabeledPrice(label=title, amount=amount)]
+    )
+    await callback.answer()
+
+@dp.pre_checkout_query()
+async def pre_checkout_handler(pre_checkout_q: PreCheckoutQuery):
+    await pre_checkout_q.answer(ok=True)
+
+@dp.message(F.content_type == ContentType.SUCCESSFUL_PAYMENT)
+async def success_payment_handler(message: Message):
+    payload = message.successful_payment.invoice_payload
+    user_id = message.from_user.id
+    
+    if payload == "trial_access":
+        cursor.execute("UPDATE users SET used_trial = 1 WHERE user_id = ?", (user_id,))
+        text = "✅ <b>Пробный доступ активирован!</b>"
+    elif payload == "pro_pack":
+        cursor.execute("UPDATE users SET credits = credits + 3 WHERE user_id = ?", (user_id,))
+        text = "✅ <b>Оплата PRO прошла успешно!</b>\nНачислено 3 кредита."
+    elif payload == "vip_month":
+        cursor.execute("UPDATE users SET is_vip = 1 WHERE user_id = ?", (user_id,))
+        text = "✅ <b>Оплата VIP прошла успешно!</b>\nДоступны команды /kv и /vin!"
+        
+    conn.commit()
+    await message.answer(text, parse_mode="HTML")
+
 @dp.callback_query(F.data == "vip_info")
 async def process_vip_info(callback: CallbackQuery):
     vip_text = (
         "⭐ <b>Тарифы HushTrace</b>\n\n"
-        "🔓 <b>Пробный (50 ₽)</b> - базовый поиск (3 площадки).\n\n"
-        "🎯 <b>PRO (500 ₽)</b> - 3 полные проверки по нику (10 площадок) или email.\n\n"
-        "👑 <b>VIP (2999 ₽/мес)</b> - Полный безлимит, проверка email, <b>недвижимости (/kv)</b>, <b>авто (/vin)</b> и <b>PDF-отчеты</b>."
+        "🔓 <b>Пробный (50 ⭐)</b> - базовый поиск.\n\n"
+        "🎯 <b>PRO (500 ⭐)</b> - 3 полные проверки по нику или email.\n\n"
+        "👑 <b>VIP (2999 ⭐)</b> - Полный безлимит, проверка недвижимости, авто и PDF-отчеты."
     )
     await callback.message.answer(vip_text, parse_mode="HTML", reply_markup=get_payment_keyboard(callback.from_user.id))
     await callback.answer()
 
-@dp.callback_query(F.data == "buy_trial")
-async def process_buy_trial(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    cursor.execute("UPDATE users SET used_trial = 1 WHERE user_id = ?", (user_id,))
-    conn.commit()
-    await callback.message.answer("✅ <b>Пробный доступ активирован!</b>", parse_mode="HTML")
-    await callback.answer("Активировано!")
-
-@dp.callback_query(F.data == "buy_pro")
-async def process_buy_pro(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    cursor.execute("UPDATE users SET credits = credits + 3 WHERE user_id = ?", (user_id,))
-    conn.commit()
-    await callback.message.answer("✅ <b>Оплата 500 ₽ прошла успешно!</b>\nНачислено 3 PRO-кредита.", parse_mode="HTML")
-    await callback.answer("Кредиты начислены!")
-
-@dp.callback_query(F.data == "buy_vip")
-async def process_buy_vip(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    cursor.execute("UPDATE users SET is_vip = 1 WHERE user_id = ?", (user_id,))
-    conn.commit()
-    await callback.message.answer("✅ <b>Оплата 2999 ₽ прошла успешно!</b>\nVIP активирован. Доступны команды /kv и /vin!", parse_mode="HTML")
-    await callback.answer("VIP активирован!")
-
 async def main():
     bot = Bot(token=BOT_TOKEN)
-    print("Бот запущен со всеми функциями. Нажмите Ctrl+C для остановки.")
+    print("Бот запущен с реальными платежами. Нажмите Ctrl+C для остановки.")
     await dp.start_polling(bot)
 
 asyncio.run(main())
